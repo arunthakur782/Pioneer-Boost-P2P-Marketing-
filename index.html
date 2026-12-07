@@ -134,8 +134,9 @@
   <header>
     <div class="brand">
       <div class="logo-badge">
-        <video id="welcomeLogoVideo" src="./logo.mp4" autoplay muted loop playsinline preload="auto">
+        <video id="welcomeLogoVideo" src="./logo.mp4" autoplay muted loop playsinline preload="auto" onerror="if(!this.dataset.tried){this.dataset.tried='1';this.src='./logo.mp4.mp4';this.load();this.play().catch(function(){});}">
           <source src="./logo.mp4" type="video/mp4" />
+          <source src="./logo.mp4.mp4" type="video/mp4" />
         </video>
       </div>
       <div>
@@ -236,7 +237,7 @@
       query, orderBy, serverTimestamp, getDocs
     } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-    // Autoplay & GitHub Pages loader for ./logo.mp4
+    // Autoplay & GitHub Pages loader for ./logo.mp4 and ./logo.mp4.mp4
     (async function initWelcomeLogo() {
       const logoVid = document.getElementById("welcomeLogoVideo");
       if (!logoVid) return;
@@ -261,16 +262,22 @@
       // If GitHub Pages range streaming stalls after 2s, load via Blob URL
       setTimeout(async () => {
         if (logoVid.readyState < 2) {
-          try {
-            const res = await fetch("./logo.mp4?v=" + Date.now());
-            if (res.ok) {
-              const blob = await res.blob();
-              logoVid.src = URL.createObjectURL(blob);
-              logoVid.load();
-              tryPlay();
+          const urls = ["./logo.mp4?v=" + Date.now(), "./logo.mp4.mp4?v=" + Date.now()];
+          for (const url of urls) {
+            try {
+              const res = await fetch(url);
+              if (res.ok) {
+                const blob = await res.blob();
+                if (blob.size > 0) {
+                  logoVid.src = URL.createObjectURL(blob);
+                  logoVid.load();
+                  tryPlay();
+                  break;
+                }
+              }
+            } catch (e) {
+              console.error("Logo video fetch fallback error:", e);
             }
-          } catch (e) {
-            console.error("Logo video fetch fallback error:", e);
           }
         }
       }, 2000);
