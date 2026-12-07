@@ -132,8 +132,7 @@
   <header>
     <div class="brand">
       <div class="logo-badge">
-        <!-- Make sure your generated video/logo file is saved as "logo.mp4" in the same folder as index.html -->
-        <video src="logo.mp4" autoplay loop muted playsinline></video>
+        <video id="welcomeLogoVideo" src="logo.mp4" autoplay loop muted playsinline preload="auto"></video>
       </div>
       <div>
         <h1>Pioneer <span>Boost</span> P2P Market</h1>
@@ -232,6 +231,13 @@
       getFirestore, collection, addDoc, onSnapshot, doc, updateDoc,
       query, orderBy, serverTimestamp, getDocs
     } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // Ensure welcome logo video autoplays smoothly on load
+    const logoVid = document.getElementById("welcomeLogoVideo");
+    if (logoVid) {
+      logoVid.muted = true;
+      logoVid.play().catch(() => {});
+    }
 
     // Firebase Configuration
     const firebaseConfig = {
