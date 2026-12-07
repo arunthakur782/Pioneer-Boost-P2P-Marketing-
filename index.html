@@ -26,11 +26,12 @@
     }
     .brand { display: flex; align-items: center; gap: 14px; }
     .logo-badge {
-      width: 54px; height: 54px; border-radius: 14px;
+      width: 68px; height: 68px; border-radius: 14px;
       background: radial-gradient(circle at top left, #1d4ed8, #0f172a);
       border: 2px solid var(--accent);
       display: flex; align-items: center; justify-content: center;
       overflow: hidden;
+      flex-shrink: 0;
       box-shadow: 0 0 18px rgba(255, 107, 43, 0.35);
     }
     .logo-badge video,
@@ -132,7 +133,10 @@
   <header>
     <div class="brand">
       <div class="logo-badge">
-        <video id="welcomeLogoVideo" src="logo.mp4" autoplay loop muted playsinline preload="auto"></video>
+        <video id="welcomeLogoVideo" autoplay loop muted playsinline preload="auto">
+          <source src="logo.mp4" type="video/mp4" />
+          <source src="logo.mp4.mp4" type="video/mp4" />
+        </video>
       </div>
       <div>
         <h1>Pioneer <span>Boost</span> P2P Market</h1>
@@ -232,11 +236,17 @@
       query, orderBy, serverTimestamp, getDocs
     } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-    // Ensure welcome logo video autoplays smoothly on load
+    // Ensure welcome logo video autoplays smoothly on load and after user tap if needed
     const logoVid = document.getElementById("welcomeLogoVideo");
     if (logoVid) {
       logoVid.muted = true;
-      logoVid.play().catch(() => {});
+      logoVid.defaultMuted = true;
+      const startVideo = () => {
+        logoVid.play().catch(() => {});
+      };
+      startVideo();
+      logoVid.addEventListener("canplay", startVideo, { once: true });
+      document.addEventListener("click", startVideo, { once: true });
     }
 
     // Firebase Configuration
