@@ -134,7 +134,9 @@
   <header>
     <div class="brand">
       <div class="logo-badge">
-        <video id="welcomeLogoVideo" src="./logo.mp4" autoplay loop muted playsinline preload="auto"></video>
+        <video id="welcomeLogoVideo" src="./logo.mp4" autoplay muted loop playsinline preload="auto">
+          <source src="./logo.mp4" type="video/mp4" />
+        </video>
       </div>
       <div>
         <h1>Pioneer <span>Boost</span> P2P Market</h1>
@@ -234,39 +236,44 @@
       query, orderBy, serverTimestamp, getDocs
     } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
-    // Resilient welcome logo loader & autoplay handler for GitHub Pages
-    (function initWelcomeLogo() {
+    // Autoplay & GitHub Pages loader for ./logo.mp4
+    (async function initWelcomeLogo() {
       const logoVid = document.getElementById("welcomeLogoVideo");
       if (!logoVid) return;
-
-      const candidates = ["./logo.mp4", "./logo.mp4.mp4", "./Logo.mp4"];
-      let idx = 0;
 
       logoVid.muted = true;
       logoVid.defaultMuted = true;
       logoVid.loop = true;
       logoVid.playsInline = true;
+      logoVid.setAttribute("muted", "");
+      logoVid.setAttribute("playsinline", "");
 
       const tryPlay = () => {
         const p = logoVid.play();
-        if (p && typeof p.catch === "function") {
-          p.catch(() => {});
-        }
+        if (p && typeof p.catch === "function") p.catch(() => {});
       };
-
-      logoVid.addEventListener("error", () => {
-        idx += 1;
-        if (idx < candidates.length) {
-          logoVid.src = candidates[idx];
-          logoVid.load();
-          tryPlay();
-        }
-      });
 
       logoVid.addEventListener("loadeddata", tryPlay);
       logoVid.addEventListener("canplay", tryPlay);
       document.addEventListener("pointerdown", tryPlay, { once: true });
       tryPlay();
+
+      // If GitHub Pages range streaming stalls after 2s, load via Blob URL
+      setTimeout(async () => {
+        if (logoVid.readyState < 2) {
+          try {
+            const res = await fetch("./logo.mp4?v=" + Date.now());
+            if (res.ok) {
+              const blob = await res.blob();
+              logoVid.src = URL.createObjectURL(blob);
+              logoVid.load();
+              tryPlay();
+            }
+          } catch (e) {
+            console.error("Logo video fetch fallback error:", e);
+          }
+        }
+      }, 2000);
     })();
 
     // Firebase Configuration
