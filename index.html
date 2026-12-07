@@ -42,6 +42,7 @@
       transition: 0.2s;
     }
     .btn:hover { opacity: 0.9; transform: translateY(-1px); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; border: 1px solid var(--cyan); color: var(--cyan); }
     .btn-gold { background: linear-gradient(90deg, #f59e0b, #ea580c); color: #fff; }
     .hero {
@@ -53,6 +54,14 @@
     .hero h2 { font-size: 1.25rem; margin-bottom: 6px; }
     .hero p { color: var(--muted); font-size: 0.9rem; max-width: 650px; }
     .container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+    .status-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 0.8rem; color: var(--muted); margin-bottom: 14px;
+    }
+    .dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e; margin-right: 6px; box-shadow: 0 0 8px #22c55e;
+    }
     .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
     .controls input, .controls select {
       background: var(--card); border: 1px solid var(--border); color: var(--text);
@@ -75,6 +84,10 @@
     .seller { font-size: 0.78rem; color: var(--muted); margin-bottom: 14px; }
     .card-actions { display: flex; gap: 8px; }
     .card-actions button { flex: 1; padding: 8px 10px; font-size: 0.82rem; }
+    .empty-state {
+      grid-column: 1 / -1; text-align: center; padding: 40px 20px;
+      background: var(--card); border: 1px dashed var(--border); border-radius: 16px; color: var(--muted);
+    }
 
     /* Modal Styles */
     .modal {
@@ -98,7 +111,8 @@
       height: 240px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
       border-radius: 10px; padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;
     }
-    .msg { padding: 8px 12px; border-radius: 10px; font-size: 0.85rem; max-width: 80%; }
+    .msg { padding: 8px 12px; border-radius: 10px; font-size: 0.85rem; max-width: 80%; word-wrap: break-word; }
+    .msg .sender-tag { font-size: 0.68rem; opacity: 0.75; margin-bottom: 2px; display: block; }
     .msg.them { background: #1e293b; align-self: flex-start; }
     .msg.me { background: var(--accent); color: #fff; align-self: flex-end; }
     .chat-input { display: flex; gap: 8px; }
@@ -131,6 +145,11 @@
   </section>
 
   <main class="container">
+    <div class="status-bar">
+      <div><span class="dot" id="dbDot"></span><span id="dbStatus">Connecting to Firebase Cloud...</span></div>
+      <div id="listingCount">0 Active Listings</div>
+    </div>
+
     <div class="controls">
       <input type="text" id="searchInput" placeholder="Search products, shops, services..." oninput="renderListings()" />
       <select id="catFilter" onchange="renderListings()">
@@ -142,7 +161,9 @@
       </select>
     </div>
 
-    <div class="grid" id="marketGrid"></div>
+    <div class="grid" id="marketGrid">
+      <div class="empty-state">Loading live P2P marketplace listings...</div>
+    </div>
   </main>
 
   <!-- Post Listing Modal -->
@@ -167,13 +188,13 @@
       </div>
       <div class="form-group">
         <label>Price in Pi (π)</label>
-        <input type="number" id="itemPrice" placeholder="e.g., 25" />
+        <input type="number" id="itemPrice" placeholder="e.g., 25" step="any" />
       </div>
       <div class="form-group">
         <label>Description & Location</label>
         <textarea id="itemDesc" rows="3" placeholder="Details, shipping/pickup info..."></textarea>
       </div>
-      <button class="btn" style="width:100%" onclick="addListing()">Publish Free Listing</button>
+      <button class="btn" id="publishBtn" style="width:100%" onclick="addListing()">Publish Free Listing</button>
     </div>
   </div>
 
@@ -192,105 +213,212 @@
     </div>
   </div>
 
-  <script>
-    let currentUser = "Pioneer_Guest";
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import {
+      getFirestore, collection, addDoc, onSnapshot, doc, updateDoc,
+      query, orderBy, serverTimestamp, getDocs
+    } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    // Firebase Configuration
+    const firebaseConfig = {
+      apiKey: "AIzaSyAz1XtqgesqFOEvigiBM7MneyT2m9p64Rk",
+      authDomain: "pioneer-boost-p2p-market.firebaseapp.com",
+      projectId: "pioneer-boost-p2p-market",
+      storageBucket: "pioneer-boost-p2p-market.firebasestorage.app",
+      messagingSenderId: "764084402315",
+      appId: "1:764084402315:web:227ddf83ae9ee9c3eb7c8e",
+      measurementId: "G-NY26XNZ157"
+    };
+
+    // Initialize Firebase
+    const app = initializeApp(firebaseConfig);
+    const analytics = getAnalytics(app);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let currentUser = "@Pioneer_Guest";
+    let listings = [];
     let activeChatId = null;
+    let unsubscribeChat = null;
 
     // Initialize Pi SDK
     try {
       Pi.init({ version: "2.0", sandbox: true });
-    } catch (e) { console.log("Pi SDK loaded in browser mode"); }
+    } catch (e) {
+      console.log("Pi SDK loaded in browser mode");
+    }
 
-    async function connectPi() {
+    // Authenticate with Firebase anonymously so Firestore rules work seamlessly
+    signInAnonymously(auth)
+      .then(() => {
+        document.getElementById("dbStatus").innerText = "Live Cloud Sync Active";
+        initMarketplace();
+      })
+      .catch((err) => {
+        console.error("Firebase Auth Error:", err);
+        document.getElementById("dbDot").style.background = "#ef4444";
+        document.getElementById("dbStatus").innerText = "Cloud Connection Issue (Check Firestore Rules)";
+        initMarketplace();
+      });
+
+    // Seed initial listings if Firestore collection is empty
+    async function seedInitialListings() {
+      const listingsRef = collection(db, "listings");
+      const snapshot = await getDocs(listingsRef);
+      if (snapshot.empty) {
+        await addDoc(listingsRef, {
+          title: "Global Tech & Mobile Accessories Store",
+          category: "Local Shop & Retail",
+          price: 15,
+          desc: "Worldwide shipping & Pi accepted for all smartwatches, earbuds & chargers.",
+          seller: "@TechPioneer",
+          boosted: true,
+          createdAt: serverTimestamp()
+        });
+        await addDoc(listingsRef, {
+          title: "Web & App Design Freelance Service",
+          category: "Digital Services",
+          price: 40,
+          desc: "Custom websites and Pi ecosystem landing pages delivered in 3 days.",
+          seller: "@DevStudio",
+          boosted: false,
+          createdAt: serverTimestamp()
+        });
+      }
+    }
+
+    // Listen to real-time Firestore listings
+    async function initMarketplace() {
+      try {
+        await seedInitialListings();
+        const q = query(collection(db, "listings"), orderBy("createdAt", "desc"));
+        onSnapshot(q, (snapshot) => {
+          listings = snapshot.docs.map(docSnap => ({
+            id: docSnap.id,
+            ...docSnap.data()
+          }));
+          renderListings();
+        }, (error) => {
+          console.error("Firestore Listen Error:", error);
+          document.getElementById("marketGrid").innerHTML =
+            `<div class="empty-state">Unable to load listings. Ensure Firestore Database is enabled in Firebase Console.</div>`;
+        });
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function escapeHTML(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    window.connectPi = async function () {
       try {
         const scopes = ['username', 'payments'];
-        const auth = await Pi.authenticate(scopes, onIncompletePaymentFound);
-        currentUser = "@" + auth.user.username;
+        const authResult = await Pi.authenticate(scopes, (payment) => console.log("Incomplete:", payment));
+        currentUser = "@" + authResult.user.username;
         document.getElementById("piLoginBtn").innerText = currentUser;
       } catch (err) {
         currentUser = "@Pioneer_Trader";
         document.getElementById("piLoginBtn").innerText = currentUser + " (Demo)";
         alert("Pi Browser में खोलने पर असली Pi Wallet कनेक्ट होगा। अभी Demo मोड चालू है।");
       }
-    }
-    function onIncompletePaymentFound(payment) { console.log("Incomplete:", payment); }
+    };
 
-    // Initial Sample Data
-    let listings = [
-      {
-        id: 1,
-        title: "Global Tech & Mobile Accessories Store",
-        category: "Local Shop & Retail",
-        price: 15,
-        desc: "Worldwide shipping & Pi accepted for all smartwatches, earbuds & chargers.",
-        seller: "@TechPioneer",
-        boosted: true,
-        messages: [{ sender: "them", text: "Hello! Welcome to Global Tech Store. How can I help you?" }]
-      },
-      {
-        id: 2,
-        title: "Web & App Design Freelance Service",
-        category: "Digital Services",
-        price: 40,
-        desc: "Custom websites and Pi ecosystem landing pages delivered in 3 days.",
-        seller: "@DevStudio",
-        boosted: false,
-        messages: [{ sender: "them", text: "Hi! Share your project details to get started." }]
-      }
-    ];
-
-    function renderListings() {
+    window.renderListings = function () {
       const grid = document.getElementById("marketGrid");
       const search = document.getElementById("searchInput").value.toLowerCase();
       const cat = document.getElementById("catFilter").value;
 
-      // Boosted items always appear first
-      const sorted = [...listings].sort((a, b) => b.boosted - a.boosted);
+      const sorted = [...listings].sort((a, b) => (b.boosted ? 1 : 0) - (a.boosted ? 1 : 0));
+      const filtered = sorted.filter(item =>
+        (cat === "All" || item.category === cat) &&
+        ((item.title || "").toLowerCase().includes(search) || (item.desc || "").toLowerCase().includes(search))
+      );
 
-      grid.innerHTML = sorted
-        .filter(item => (cat === "All" || item.category === cat) &&
-          (item.title.toLowerCase().includes(search) || item.desc.toLowerCase().includes(search)))
-        .map(item => `
-          <div class="card ${item.boosted ? 'boosted' : ''}">
-            ${item.boosted ? '<div class="badge-boost">⚡ BOOSTED AD</div>' : ''}
-            <div>
-              <div class="cat">${item.category}</div>
-              <h3>${item.title}</h3>
-              <p>${item.desc}</p>
-            </div>
-            <div>
-              <div class="price">${item.price} π</div>
-              <div class="seller">Seller: <b>${item.seller}</b></div>
-              <div class="card-actions">
-                <button class="btn btn-outline" onclick="openChat(${item.id})">💬 Chat</button>
-                <button class="btn btn-gold" onclick="boostListing(${item.id})">🚀 Boost (1π)</button>
-              </div>
+      document.getElementById("listingCount").innerText = `${filtered.length} Active Listing${filtered.length === 1 ? '' : 's'}`;
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="empty-state">No listings match your filter. Click "+ Post Listing / Ad" to add one!</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(item => `
+        <div class="card ${item.boosted ? 'boosted' : ''}">
+          ${item.boosted ? '<div class="badge-boost">⚡ BOOSTED AD</div>' : ''}
+          <div>
+            <div class="cat">${escapeHTML(item.category)}</div>
+            <h3>${escapeHTML(item.title)}</h3>
+            <p>${escapeHTML(item.desc)}</p>
+          </div>
+          <div>
+            <div class="price">${escapeHTML(item.price)} π</div>
+            <div class="seller">Seller: <b>${escapeHTML(item.seller)}</b></div>
+            <div class="card-actions">
+              <button class="btn btn-outline" onclick="openChat('${item.id}')">💬 Chat</button>
+              <button class="btn btn-gold" onclick="boostListing('${item.id}')">🚀 Boost (1π)</button>
             </div>
           </div>
-        `).join("");
-    }
+        </div>
+      `).join("");
+    };
 
-    function addListing() {
+    window.addListing = async function () {
       const title = document.getElementById("itemTitle").value.trim();
       const category = document.getElementById("itemCat").value;
-      const price = document.getElementById("itemPrice").value || 10;
+      const price = parseFloat(document.getElementById("itemPrice").value) || 10;
       const desc = document.getElementById("itemDesc").value.trim();
+      const btn = document.getElementById("publishBtn");
+
       if (!title || !desc) return alert("कृपया टाइटल और विवरण भरें।");
 
-      listings.unshift({
-        id: Date.now(),
-        title, category, price, desc,
-        seller: currentUser,
-        boosted: false,
-        messages: [{ sender: "them", text: "Listing created! Buyers can message you here." }]
-      });
-      closeModal("postModal");
-      renderListings();
-    }
+      btn.disabled = true;
+      btn.innerText = "Publishing...";
 
-    async function boostListing(id) {
+      try {
+        await addDoc(collection(db, "listings"), {
+          title,
+          category,
+          price,
+          desc,
+          seller: currentUser,
+          boosted: false,
+          createdAt: serverTimestamp()
+        });
+
+        document.getElementById("itemTitle").value = "";
+        document.getElementById("itemPrice").value = "";
+        document.getElementById("itemDesc").value = "";
+        closeModal("postModal");
+      } catch (err) {
+        console.error("Error adding listing:", err);
+        alert("Failed to publish listing: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Publish Free Listing";
+      }
+    };
+
+    window.boostListing = async function (id) {
       const item = listings.find(x => x.id === id);
       if (!item) return;
+
+      const applyBoost = async () => {
+        try {
+          await updateDoc(doc(db, "listings", id), { boosted: true });
+        } catch (err) {
+          console.error("Boost update error:", err);
+          alert("Could not update boost status: " + err.message);
+        }
+      };
+
       try {
         await Pi.createPayment({
           amount: 1,
@@ -298,55 +426,80 @@
           metadata: { listingId: id }
         }, {
           onReadyForServerApproval: (paymentId) => console.log("Approve:", paymentId),
-          onReadyForServerCompletion: (paymentId, txid) => {
-            item.boosted = true;
-            renderListings();
+          onReadyForServerCompletion: async (paymentId, txid) => {
+            await applyBoost();
           },
           onCancel: () => {},
           onError: (err) => console.error(err)
         });
       } catch (e) {
-        // Fallback demo boost when outside Pi Browser
-        item.boosted = true;
-        renderListings();
+        await applyBoost();
         alert("🚀 '" + item.title + "' को Boost कर दिया गया है! यह लिस्टिंग अब सबसे ऊपर दिखेगी।");
       }
-    }
+    };
 
-    function openChat(id) {
+    window.openChat = function (id) {
       activeChatId = id;
       const item = listings.find(x => x.id === id);
+      if (!item) return;
+
       document.getElementById("chatTitle").innerText = "Chat: " + item.seller;
-      renderMessages();
-      openModal("chatModal");
-    }
-
-    function renderMessages() {
-      const item = listings.find(x => x.id === activeChatId);
       const box = document.getElementById("chatBox");
-      box.innerHTML = item.messages.map(m => `<div class="msg ${m.sender}">${m.text}</div>`).join("");
-      box.scrollTop = box.scrollHeight;
-    }
+      box.innerHTML = `<div class="msg them">Loading live chat...</div>`;
+      openModal("chatModal");
 
-    function sendMessage() {
+      if (unsubscribeChat) unsubscribeChat();
+
+      const msgsRef = collection(db, "listings", id, "messages");
+      const q = query(msgsRef, orderBy("createdAt", "asc"));
+
+      unsubscribeChat = onSnapshot(q, (snapshot) => {
+        if (snapshot.empty) {
+          box.innerHTML = `<div class="msg them"><span class="sender-tag">${escapeHTML(item.seller)}</span>Hello! Interested in "${escapeHTML(item.title)}"? Send a message below.</div>`;
+        } else {
+          box.innerHTML = snapshot.docs.map(d => {
+            const m = d.data();
+            const isMe = m.sender === currentUser;
+            return `<div class="msg ${isMe ? 'me' : 'them'}">
+              <span class="sender-tag">${escapeHTML(m.sender)}</span>
+              ${escapeHTML(m.text)}
+            </div>`;
+          }).join("");
+        }
+        box.scrollTop = box.scrollHeight;
+      });
+    };
+
+    window.sendMessage = async function () {
       const input = document.getElementById("chatMsgInput");
       const text = input.value.trim();
       if (!text || !activeChatId) return;
-      const item = listings.find(x => x.id === activeChatId);
-      item.messages.push({ sender: "me", text });
+
       input.value = "";
-      renderMessages();
+      try {
+        await addDoc(collection(db, "listings", activeChatId, "messages"), {
+          sender: currentUser,
+          text,
+          createdAt: serverTimestamp()
+        });
+      } catch (err) {
+        console.error("Message send error:", err);
+        alert("Failed to send message: " + err.message);
+      }
+    };
 
-      setTimeout(() => {
-        item.messages.push({ sender: "them", text: "Thanks for your message! Deal available via Pi P2P." });
-        renderMessages();
-      }, 800);
-    }
+    window.openModal = function (id) {
+      document.getElementById(id).classList.add("active");
+    };
 
-    function openModal(id) { document.getElementById(id).classList.add("active"); }
-    function closeModal(id) { document.getElementById(id).classList.remove("active"); }
-
-    renderListings();
+    window.closeModal = function (id) {
+      document.getElementById(id).classList.remove("active");
+      if (id === "chatModal" && unsubscribeChat) {
+        unsubscribeChat();
+        unsubscribeChat = null;
+        activeChatId = null;
+      }
+    };
   </script>
 </body>
 </html>
